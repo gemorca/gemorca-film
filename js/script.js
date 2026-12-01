@@ -14,6 +14,7 @@ let FILMS = [];
   const heroInner = $("#heroInner");
   const heroDots = $("#heroDots");
   const grid = $("#movieGrid");
+  const pagination = $("#pagination");
   const chipsBox = $("#genre");
   const navGenre = $("#navGenre");
   const emptyState = $("#emptyState");
@@ -77,12 +78,17 @@ let FILMS = [];
   const YT_PLAYING = 1;
   const YT_PAUSED = 2;
   const YT_BUFFERING = 3;
+  const ITEMS_PER_PAGE = 12;
   const PLAY_ICON =
     '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
   const HEART_ICON =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-10-9.2C.5 7.8 2.3 4.5 5.8 4c2-.3 3.9.6 5 2.2.2.3.5.4.8.4s.6-.1.8-.4c1.1-1.6 3-2.5 5-2.2 3.5.5 5.3 3.8 3.8 7.3-2.5 4.6-10 9.2-10 9.2z"/></svg>';
+  const PREV_ICON =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+  const NEXT_ICON =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>';
 
-  const state = { query: "", genre: ALL_GENRES, sort: "newest", loadFailed: false };
+  const state = { query: "", genre: ALL_GENRES, sort: "newest", page: 1, loadFailed: false };
   const player = {
     yt: null,
     session: 0,
@@ -651,15 +657,82 @@ let FILMS = [];
     return sortFilms(matches, state.sort);
   }
 
+  function buildPageItems(current, total) {
+    if (total <= 7) {
+      return Array.from({ length: total }, (_, i) => i + 1);
+    }
+    if (current <= 4) {
+      return [1, 2, 3, 4, 5, "\u2026", total];
+    }
+    if (current >= total - 3) {
+      return [1, "\u2026", total - 4, total - 3, total - 2, total - 1, total];
+    }
+    return [1, "\u2026", current - 1, current, current + 1, "\u2026", total];
+  }
+
+  function renderPagination(totalItems) {
+    if (!pagination) return;
+    const totalPages = Math.ceil(totalItems / ITEMS_PER_PAGE);
+    if (totalPages <= 1) {
+      pagination.hidden = true;
+      pagination.replaceChildren();
+      return;
+    }
+
+    const prevBtn = makeEl("button", "page-btn page-btn--nav");
+    prevBtn.type = "button";
+    prevBtn.dataset.page = String(state.page - 1);
+    prevBtn.disabled = state.page <= 1;
+    prevBtn.setAttribute("aria-label", "Halaman sebelumnya");
+    prevBtn.innerHTML = PREV_ICON;
+
+    const status = makeEl("span", "page-status", "Hal " + state.page + " / " + totalPages);
+    status.setAttribute("aria-live", "polite");
+
+    const list = makeEl("div", "page-list");
+    buildPageItems(state.page, totalPages).forEach((item) => {
+      if (typeof item !== "number") {
+        const dots = makeEl("span", "page-ellipsis", item);
+        dots.setAttribute("aria-hidden", "true");
+        list.appendChild(dots);
+        return;
+      }
+      const btn = makeEl("button", "page-btn", String(item));
+      btn.type = "button";
+      btn.dataset.page = String(item);
+      btn.setAttribute("aria-label", "Halaman " + item);
+      if (item === state.page) btn.setAttribute("aria-current", "page");
+      list.appendChild(btn);
+    });
+
+    const nextBtn = makeEl("button", "page-btn page-btn--nav");
+    nextBtn.type = "button";
+    nextBtn.dataset.page = String(state.page + 1);
+    nextBtn.disabled = state.page >= totalPages;
+    nextBtn.setAttribute("aria-label", "Halaman berikutnya");
+    nextBtn.innerHTML = NEXT_ICON;
+
+    pagination.replaceChildren(prevBtn, status, list, nextBtn);
+    pagination.hidden = false;
+  }
+
   function renderGrid() {
     const films = getFilteredFilms().sort((a, b) => Number(!!b.segera) - Number(!!a.segera));
+    const total = films.length;
+    const totalPages = Math.max(1, Math.ceil(total / ITEMS_PER_PAGE));
+    if (state.page > totalPages) state.page = totalPages;
+    if (state.page < 1) state.page = 1;
 
-    grid.replaceChildren(...films.map(createCard));
-    grid.hidden = films.length === 0;
-    emptyState.hidden = films.length > 0;
+    const start = (state.page - 1) * ITEMS_PER_PAGE;
+    const pagedFilms = films.slice(start, start + ITEMS_PER_PAGE);
+
+    grid.replaceChildren(...pagedFilms.map(createCard));
+    grid.hidden = total === 0;
+    emptyState.hidden = total > 0;
+    renderPagination(total);
 
     const noData = FILMS.length === 0;
-    if (state.genre === FAVORITE_GENRE && films.length === 0 && !noData) {
+    if (state.genre === FAVORITE_GENRE && total === 0 && !noData) {
       setText(emptyTitle, "Belum ada film favorit");
       setText(emptyText, "Belum ada film favorit. Klik ikon hati pada film untuk menyimpannya di sini.");
     } else if (noData && state.loadFailed) {
@@ -681,12 +754,18 @@ let FILMS = [];
     else if (state.genre !== ALL_GENRES) sectionTitle.textContent = state.genre;
     else sectionTitle.textContent = "Semua Film";
 
-    resultCount.textContent = films.length + " film";
+    if (totalPages > 1) {
+      const end = Math.min(start + ITEMS_PER_PAGE, total);
+      resultCount.textContent = start + 1 + "\u2013" + end + " dari " + total + " film";
+    } else {
+      resultCount.textContent = total + " film";
+    }
   }
 
   function resetFilter() {
     state.query = "";
     state.genre = ALL_GENRES;
+    state.page = 1;
     searchInput.value = "";
     syncChips();
     renderGrid();
@@ -1206,9 +1285,23 @@ let FILMS = [];
     const chip = e.target.closest(".chip");
     if (!chip) return;
     state.genre = chip.dataset.genre;
+    state.page = 1;
     syncChips();
     renderGrid();
   });
+
+  if (pagination) {
+    pagination.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-page]");
+      if (!btn || btn.disabled) return;
+      const next = Number(btn.dataset.page);
+      if (!Number.isFinite(next) || next === state.page) return;
+      state.page = next;
+      renderGrid();
+      const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      $("#film").scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+    });
+  }
 
   let suggestIndex = -1;
 
@@ -1248,12 +1341,14 @@ let FILMS = [];
     if (!li) return;
     searchInput.value = li.textContent;
     state.query = li.textContent;
+    state.page = 1;
     renderGrid();
     closeSuggestions();
   }
 
   searchInput.addEventListener("input", () => {
     state.query = searchInput.value;
+    state.page = 1;
     renderGrid();
     renderSuggestions(searchInput.value);
   });
@@ -1642,6 +1737,7 @@ let FILMS = [];
 
   sortSelect.addEventListener("change", () => {
     state.sort = sortSelect.value;
+    state.page = 1;
     renderGrid();
   });
 
@@ -1660,6 +1756,7 @@ let FILMS = [];
   function renderSkeletonGrid() {
     grid.hidden = false;
     emptyState.hidden = true;
+    if (pagination) pagination.hidden = true;
     grid.setAttribute("aria-busy", "true");
     const skeletons = Array.from({ length: skeletonCount() }, () => {
       const card = makeEl("div", "card card-skeleton");
